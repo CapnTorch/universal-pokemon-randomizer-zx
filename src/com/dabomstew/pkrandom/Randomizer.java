@@ -147,6 +147,10 @@ public class Randomizer {
         // Misc Tweaks
         if (settings.getCurrentMiscTweaks() != MiscTweak.NO_MISC_TWEAKS) {
             romHandler.applyMiscTweaks(settings);
+            // QoL: modern learnsets replace level-up movesets, so log them.
+            if ((settings.getCurrentMiscTweaks() & MiscTweak.MODERN_LEARNSETS.getValue()) != 0) {
+                movesetsChanged = true;
+            }
         }
 
         // Update base stats to a future generation
@@ -669,6 +673,12 @@ public class Randomizer {
 
         // Intro Pokemon...
         romHandler.randomizeIntroPokemon();
+
+        // Late misc tweaks (bonus picker, catalog clerk) need final trainer
+        // levels and shop data, so they run after everything else is randomized.
+        if (settings.getCurrentMiscTweaks() != MiscTweak.NO_MISC_TWEAKS) {
+            romHandler.applyLateTweaks(settings);
+        }
 
         // Record check value?
         romHandler.writeCheckValueToROM(checkValue);

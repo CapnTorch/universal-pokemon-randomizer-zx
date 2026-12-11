@@ -643,6 +643,10 @@ public interface RomHandler {
 
     void applyMiscTweak(MiscTweak tweak);
 
+    // Applies the selected tweaks whose MiscTweak.isLate() is true. Called after
+    // trainers, shops and items are final, right before the ROM is saved.
+    void applyLateTweaks(Settings settings);
+
     boolean isEffectivenessUpdated();
 
     void renderPlacementHistory();

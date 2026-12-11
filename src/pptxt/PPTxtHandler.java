@@ -278,6 +278,20 @@ public class PPTxtHandler {
             System.err.println("Can't do anything due to too few lines");
             return originalData;
         } else {
+            if (text.size() > numEntries) {
+                // QoL: appended entries. The game keys entry i with 0x7C89 + 0x2983 * i (every
+                // retail entry checked matches this), and 0xE0 is the usual value of the
+                // unknown field. Only single-section files can grow (the second section would
+                // need the same number of entries).
+                if (numSections != 1) {
+                    throw new IllegalArgumentException("Can only add entries to a text file with one section");
+                }
+                for (int i = numEntries; i < text.size(); i++) {
+                    lastKeys.add((0x7C89 + 0x2983 * i) & 0xFFFF);
+                    lastUnknowns.add(0xE0);
+                }
+                numEntries = text.size();
+            }
             byte[] newEntry = makeSection(text, numEntries);
             for (int z = 0; z < numSections; z++) {
                 sectionOffset[z] = readLong(originalData, pos);
@@ -292,6 +306,7 @@ public class PPTxtHandler {
             byte[] newData = new byte[originalData.length - sizeSections[0] + newsizeSections[0]];
             System.arraycopy(originalData, 0, newData, 0, Math.min(originalData.length, newData.length));
             writeLong(newData, 4, newsizeSections[0]);
+            writeWord(newData, 2, numEntries);
             if (numSections == 2) {
                 newsectionOffset[1] = newsizeSections[0] + sectionOffset[0];
                 writeLong(newData, 0x10, newsectionOffset[1]);

@@ -42,6 +42,11 @@ import thenewpoketext.TextToPoke;
 
 import com.dabomstew.pkrandom.exceptions.RandomizerIOException;
 import com.dabomstew.pkrandom.newnds.NARCArchive;
+import com.dabomstew.pkrandom.qol.BonusPickerData;
+import com.dabomstew.pkrandom.qol.CatalogData;
+import com.dabomstew.pkrandom.qol.Gen4QolScripts;
+import com.dabomstew.pkrandom.qol.QolPatch;
+import com.dabomstew.pkrandom.qol.ScriptFile;
 
 public class Gen4RomHandler extends AbstractDSRomHandler {
 
@@ -5280,6 +5285,16 @@ public class Gen4RomHandler extends AbstractDSRomHandler {
         if (romEntry.romType == Gen4Constants.Type_Plat || romEntry.romType == Gen4Constants.Type_HGSS) {
             available |= MiscTweak.UPDATE_ROTOM_FORME_TYPING.getValue();
         }
+        // QoL: offered only for ROMs whose ini entry names the engine patch (Platinum U Rev 1).
+        if (romEntry.tweakFiles.get("CatalogClerkTweak") != null && romEntry.tweakFiles.get("QolMapDataTweak") != null) {
+            available |= MiscTweak.CATALOG_MART_CLERK.getValue();
+        }
+        if (romEntry.tweakFiles.get("BonusPickerTweak") != null && romEntry.tweakFiles.get("QolMapDataTweak") != null) {
+            available |= MiscTweak.BONUS_POKEMON_PICKER.getValue();
+        }
+        if (romEntry.tweakFiles.get("HmsFromBagTweak") != null) {
+            available |= MiscTweak.HMS_FROM_BAG.getValue();
+        }
         return available;
     }
 
@@ -5306,6 +5321,241 @@ public class Gen4RomHandler extends AbstractDSRomHandler {
             applyFastDistortionWorld();
         } else if (tweak == MiscTweak.UPDATE_ROTOM_FORME_TYPING) {
             updateRotomFormeTyping();
+        } else if (tweak == MiscTweak.CATALOG_MART_CLERK) {
+            applyCatalogClerk();
+        } else if (tweak == MiscTweak.BONUS_POKEMON_PICKER) {
+            applyBonusPokemonPicker();
+        } else if (tweak == MiscTweak.HMS_FROM_BAG) {
+            applyQolPatch("HmsFromBagTweak"); // engine only: see asm/qol/gen4/src/hms_from_bag.c
+        }
+    }
+
+    // ---- QoL: $1 catalog clerk (Platinum) ----
+
+    private static final int[] QOL_STAT_AND_PP_ITEMS = {
+            Items.hpUp, Items.protein, Items.iron, Items.carbos, Items.calcium, Items.zinc,
+            Items.ppUp, Items.ppMax, Items.elixir, Items.maxElixir};
+
+    /** Applies a Gen 4 QoL engine patch, growing the ARM9's ITCM extension first if needed. */
+    private QolPatch.Gen4Patch applyQolPatch(String tweakName) {
+        String patch = romEntry.tweakFiles.get(tweakName);
+        String prefix = romEntry.getString("TCMCopyingPrefix");
+        try {
+            QolPatch.Gen4Patch info = QolPatch.readGen4(patch);
+            arm9 = growARM9Extension(arm9, info.extensionSize, prefix, Gen4Constants.arm9Offset);
+            int start = getARM9ExtensionStart(arm9, prefix, Gen4Constants.arm9Offset);
+            return QolPatch.applyGen4(arm9, patch, start, getARM9ExtensionSize());
+        } catch (IOException e) {
+            throw new RandomizerIOException(e);
+        }
+    }
+
+    /** Lines of the QoL map data file that start with kind, split on whitespace (comments removed). */
+    private List<String[]> qolMapData(String kind) {
+        List<String[]> result = new ArrayList<>();
+        try {
+            String text = FileFunctions.getPatchText(romEntry.tweakFiles.get("QolMapDataTweak") + ".txt");
+            for (String line : text.split("\\R")) {
+                int hash = line.indexOf('#');
+                String[] f = (hash >= 0 ? line.substring(0, hash) : line).trim().split("\\s+");
+                if (f[0].equals(kind)) {
+                    result.add(f);
+                }
+            }
+        } catch (IOException e) {
+            throw new RandomizerIOException(e);
+        }
+        return result;
+    }
+
+    private void applyCatalogClerk() {
+        QolPatch.Gen4Patch patch = applyQolPatch("CatalogClerkTweak");
+
+        // The stock: classify items by their bag pocket and hold effect (pl_item_data.narc).
+        NARCArchive itemData;
+        try {
+            itemData = readNARC(romEntry.getFile("ItemData"));
+        } catch (IOException e) {
+            throw new RandomizerIOException(e);
+        }
+        // The item data skips the unused item IDs, as in the price code above.
+        int firstUnused = romEntry.romType == Gen4Constants.Type_DP ? 112 : 113;
+        java.util.function.IntFunction<byte[]> item = id -> {
+            int index = id < firstUnused ? id : id - (135 - firstUnused);
+            return index > 0 && index < itemData.files.size() ? itemData.files.get(index) : null;
+        };
+        java.util.function.IntUnaryOperator pocket = id -> {
+            byte[] d = item.apply(id);
+            return d == null ? -1 : (readWord(d, 8) >> 7) & 0xF;
+        };
+        CatalogData catalog = new CatalogData(getAllowedItems(),
+                id -> pocket.applyAsInt(id) == 4,
+                id -> pocket.applyAsInt(id) == 0 && (item.apply(id)[2] & 0xFF) != 0,
+                QOL_STAT_AND_PP_ITEMS);
+        List<CatalogData.Section> sections = catalog.getSections();
+        if (sections.size() > Gen4QolScripts.CATALOG_MAX_SECTIONS) {
+            throw new RandomizationException("Too many catalog sections.");
+        }
+
+        // Item lists in the patch's data area, each ending with 0xFFFF.
+        int listsRam = patch.export("Qol_CatalogLists");
+        int itemsRam = patch.export("Qol_CatalogItems");
+        int capacity = (patch.regionRam + patch.regionSize - itemsRam) / 2;
+        int used = 0;
+        List<String> labels = new ArrayList<>();
+        for (int s = 0; s < sections.size(); s++) {
+            List<Integer> items = sections.get(s).items;
+            if (used + items.size() + 1 > capacity) {
+                throw new RandomizationException("The catalog stock does not fit in the patch's data area.");
+            }
+            writeLong(arm9, patch.fileOffset(listsRam + 4 * s), itemsRam + 2 * used);
+            for (int id : items) {
+                writeWord(arm9, patch.fileOffset(itemsRam + 2 * used++), id);
+            }
+            writeWord(arm9, patch.fileOffset(itemsRam + 2 * used++), 0xFFFF);
+            labels.add(catalogLabel(sections.get(s).label));
+        }
+        writeWord(arm9, patch.fileOffset(patch.export("Qol_CatalogCount")), sections.size());
+
+        // One clerk per mart, behind the counter's left end.
+        String[] table = qolMapData("mapheaders").get(0);
+        int headers = Integer.decode(table[1]);
+        for (String[] mart : qolMapData("mart")) {
+            int header = headers + 24 * Integer.parseInt(mart[1]);
+            int clerkX = Integer.parseInt(mart[2]), clerkZ = Integer.parseInt(mart[3]);
+            int newX = Integer.parseInt(mart[4]), newZ = Integer.parseInt(mart[5]);
+            int scriptsId = readWord(arm9, header + 4);
+            int textId = readWord(arm9, header + 8);
+            int eventsId = readWord(arm9, header + 16);
+            byte[] events = eventNarc.files.get(eventsId);
+            int objects = 4 + 20 * readLong(events, 0);
+            int objectCount = readLong(events, objects);
+            int clerk = -1, nextLocalId = 0;
+            boolean blocked = false;
+            for (int i = 0; i < objectCount; i++) {
+                int o = objects + 4 + 32 * i;
+                int x = readWord(events, o + 24), z = readWord(events, o + 26);
+                nextLocalId = Math.max(nextLocalId, readWord(events, o) + 1);
+                if (x == clerkX && z == clerkZ) {
+                    clerk = o;
+                } else if (x == newX && z >= newZ && z <= newZ + 2) {
+                    blocked = true;
+                }
+            }
+            if (clerk < 0 || blocked) {
+                continue; // not the mart this ROM was expected to have; leave it alone
+            }
+
+            List<String> strings = getStrings(textId);
+            boolean compressed = lastStringsCompressed;
+            Gen4QolScripts.ScriptWithTexts script = Gen4QolScripts.buildCatalogClerk(labels, strings.size());
+            strings.addAll(script.texts);
+            setStrings(textId, strings, compressed);
+
+            ScriptFile scripts = new ScriptFile(scriptNarc.files.get(scriptsId));
+            int scriptId = scripts.addScript(script.code);
+            scriptNarc.files.set(scriptsId, scripts.toBytes());
+
+            // New object: a copy of the regular clerk, with its own local ID, script and position.
+            byte[] newEvents = new byte[events.length + 32];
+            int insertAt = objects + 4 + 32 * objectCount;
+            System.arraycopy(events, 0, newEvents, 0, insertAt);
+            System.arraycopy(events, clerk, newEvents, insertAt, 32);
+            System.arraycopy(events, insertAt, newEvents, insertAt + 32, events.length - insertAt);
+            writeLong(newEvents, objects, objectCount + 1);
+            writeWord(newEvents, insertAt, nextLocalId);     // local ID
+            writeWord(newEvents, insertAt + 8, 0);           // hidden flag: always shown
+            writeWord(newEvents, insertAt + 10, scriptId);   // script
+            writeWord(newEvents, insertAt + 24, newX);
+            writeWord(newEvents, insertAt + 26, newZ);
+            eventNarc.files.set(eventsId, newEvents);
+        }
+    }
+
+    // ---- QoL: bonus Pokemon picker (Platinum) ----
+
+    private void applyBonusPokemonPicker() {
+        QolPatch.Gen4Patch patch = applyQolPatch("BonusPickerTweak");
+        BonusPickerData data = new BonusPickerData(getPokemon(), getTrainers(), 4);
+
+        // Type menu and species lists in the patch's data area (see bonus_picker.c).
+        int typesRam = patch.export("Qol_PickerTypes");
+        int startsRam = patch.export("Qol_PickerStarts");
+        int speciesRam = patch.export("Qol_PickerSpecies");
+        int maxTypes = (startsRam - typesRam) / 2;
+        int capacity = (patch.regionRam + patch.regionSize - speciesRam) / 2;
+        Map<Type, List<Pokemon>> byType = data.getSpeciesByType();
+        if (byType.size() > maxTypes) {
+            throw new RandomizationException("Too many types for the bonus picker.");
+        }
+        int t = 0, used = 0;
+        for (Map.Entry<Type, List<Pokemon>> e : byType.entrySet()) {
+            if (used + e.getValue().size() > capacity) {
+                throw new RandomizationException("The bonus picker's species lists do not fit in the patch's data area.");
+            }
+            writeWord(arm9, patch.fileOffset(typesRam + 2 * t), Gen4Constants.typeToByte(e.getKey()) & 0xFF);
+            writeWord(arm9, patch.fileOffset(startsRam + 2 * t), used);
+            for (Pokemon pk : e.getValue()) {
+                writeWord(arm9, patch.fileOffset(speciesRam + 2 * used++), pk.number);
+            }
+            t++;
+        }
+        writeWord(arm9, patch.fileOffset(startsRam + 2 * t), used);
+        writeWord(arm9, patch.fileOffset(patch.export("Qol_PickerTypeCount")), t);
+
+        // Each hook: find the listed commands, move them into the picker subroutine, call it.
+        String[] table = qolMapData("mapheaders").get(0);
+        int headers = Integer.decode(table[1]);
+        for (String[] pick : qolMapData("pick")) {
+            int number = Integer.parseInt(pick[1]);
+            int header = headers + 24 * Integer.parseInt(pick[2]);
+            byte[] moved = QolPatch.hexBytes(pick[3]);
+            int scriptsId = readWord(arm9, header + 4);
+            int textId = readWord(arm9, header + 8);
+
+            ScriptFile scripts = new ScriptFile(scriptNarc.files.get(scriptsId));
+            byte[] file = scripts.toBytes();
+            int at = -1, count = 0;
+            for (int i = 0; i + moved.length <= file.length; i++) {
+                if (matchesAt(file, i, moved)) {
+                    at = i;
+                    count++;
+                }
+            }
+            if (count != 1) {
+                throw new RandomizationException("Bonus picker: hook " + number + " was found " + count
+                        + " times in script file " + scriptsId + " (expected once). Unsupported ROM?");
+            }
+
+            List<String> strings = getStrings(textId);
+            boolean compressed = lastStringsCompressed;
+            Gen4QolScripts.ScriptWithTexts script = Gen4QolScripts.buildPicker(moved, number,
+                    data.getPickLevel(number), strings.size());
+            strings.addAll(script.texts);
+            setStrings(textId, strings, compressed);
+
+            int sub = scripts.appendCode(script.code);
+            scripts.patch(at, Gen4QolScripts.buildHookCall(at, sub, moved.length));
+            scriptNarc.files.set(scriptsId, scripts.toBytes());
+        }
+    }
+
+    private static boolean matchesAt(byte[] data, int at, byte[] pattern) {
+        for (int j = 0; j < pattern.length; j++) {
+            if (data[at + j] != pattern[j]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String catalogLabel(String label) {
+        switch (label) {
+            case CatalogData.TMS: return "TMs";
+            case CatalogData.BERRIES: return "Berries";
+            case CatalogData.HELD_ITEMS: return "Held items";
+            case CatalogData.STAT_AND_PP_ITEMS: return "Vitamins & PP";
+            default: return label;
         }
     }
 

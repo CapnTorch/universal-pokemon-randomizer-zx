@@ -36,6 +36,13 @@ import com.dabomstew.pkrandom.constants.*;
 import com.dabomstew.pkrandom.exceptions.RandomizationException;
 import com.dabomstew.pkrandom.exceptions.RandomizerIOException;
 import com.dabomstew.pkrandom.pokemon.*;
+import com.dabomstew.pkrandom.qol.PhysicalSpecialSplit;
+import com.dabomstew.pkrandom.qol.ModernLearnsets;
+import com.dabomstew.pkrandom.qol.QolPatch;
+import com.dabomstew.pkrandom.qol.BonusPickerData;
+import com.dabomstew.pkrandom.qol.CatalogData;
+import com.dabomstew.pkrandom.qol.Gen3QolScripts;
+import com.dabomstew.pkrandom.qol.Gen3Script;
 import compressors.DSDecmp;
 
 public class Gen3RomHandler extends AbstractGBRomHandler {
@@ -347,6 +354,9 @@ public class Gen3RomHandler extends AbstractGBRomHandler {
     private List<Pokemon> pokemonList;
     private int numRealPokemon;
     private Move[] moves;
+    // Modern categories by move ID, worked out at load time from the vanilla types.
+    private MoveCategory[] splitCategories;
+    private boolean physicalSpecialSplitApplied = false;
     private boolean jamboMovesetHack;
     private RomEntry romEntry;
     private boolean havePatchedObedience;
@@ -848,6 +858,7 @@ public class Gen3RomHandler extends AbstractGBRomHandler {
     private void loadMoves() {
         int moveCount = romEntry.getValue("MoveCount");
         moves = new Move[moveCount + 1];
+        splitCategories = new MoveCategory[moveCount + 1];
         int offs = romEntry.getValue("MoveData");
         int nameoffs = romEntry.getValue("MoveNames");
         int namelen = romEntry.getValue("MoveNameLength");
@@ -866,6 +877,7 @@ public class Gen3RomHandler extends AbstractGBRomHandler {
             if (moves[i].power == 0 && !GlobalConstants.noPowerNonStatusMoves.contains(i)) {
                 moves[i].category = MoveCategory.STATUS;
             }
+            splitCategories[i] = PhysicalSpecialSplit.categoryFor(i, moves[i].type, moves[i].category);
             moves[i].priority = rom[offs + i * 0xC + 7];
             int flags = rom[offs + i * 0xC + 8] & 0xFF;
             moves[i].makesContact = (flags & 1) != 0;
@@ -1256,6 +1268,11 @@ public class Gen3RomHandler extends AbstractGBRomHandler {
             }
             rom[offs + i * 0xC + 3] = (byte) hitratio;
             rom[offs + i * 0xC + 4] = (byte) moves[i].pp;
+            if (physicalSpecialSplitApplied) {
+                // Read by the split engine patch; this byte is unused padding in vanilla.
+                rom[offs + i * 0xC + PhysicalSpecialSplit.GEN3_MOVE_CATEGORY_OFFSET] =
+                        (byte) PhysicalSpecialSplit.toRomValue(moves[i].category);
+            }
         }
     }
 
@@ -4156,6 +4173,24 @@ public class Gen3RomHandler extends AbstractGBRomHandler {
         if (romEntry.romType == Gen3Constants.RomType_FRLG) {
             available |= MiscTweak.BALANCE_STATIC_LEVELS.getValue();
         }
+        // Data only, so it works for every Gen 3 ROM.
+        available |= MiscTweak.MODERN_LEARNSETS.getValue();
+        // Offered only for ROMs whose ini entry names an engine patch.
+        if (romEntry.codeTweaks.get("PhysicalSpecialSplitTweak") != null) {
+            available |= MiscTweak.PHYSICAL_SPECIAL_SPLIT.getValue();
+        }
+        if (romEntry.codeTweaks.get("ExpandedBagPocketsTweak") != null) {
+            available |= MiscTweak.EXPANDED_BAG_POCKETS.getValue();
+        }
+        if (romEntry.codeTweaks.get("HmsFromBagTweak") != null) {
+            available |= MiscTweak.HMS_FROM_BAG.getValue();
+        }
+        if (romEntry.codeTweaks.get("QolListMenuTweak") != null && romEntry.codeTweaks.get("QolScriptDataTweak") != null) {
+            available |= MiscTweak.BONUS_POKEMON_PICKER.getValue();
+            if (romEntry.codeTweaks.get("CatalogPricesTweak") != null) {
+                available |= MiscTweak.CATALOG_MART_CLERK.getValue();
+            }
+        }
         return available;
     }
 
@@ -4185,7 +4220,268 @@ public class Gen3RomHandler extends AbstractGBRomHandler {
             }
         } else if (tweak == MiscTweak.UPDATE_TYPE_EFFECTIVENESS) {
             updateTypeEffectiveness();
+        } else if (tweak == MiscTweak.PHYSICAL_SPECIAL_SPLIT) {
+            applyPhysicalSpecialSplit();
+        } else if (tweak == MiscTweak.MODERN_LEARNSETS) {
+            applyModernLearnsets();
+        } else if (tweak == MiscTweak.EXPANDED_BAG_POCKETS) {
+            applyQolPatch("ExpandedBagPocketsTweak");
+        } else if (tweak == MiscTweak.HMS_FROM_BAG) {
+            applyQolPatch("HmsFromBagTweak");
+        } else if (tweak == MiscTweak.BONUS_POKEMON_PICKER) {
+            applyBonusPokemonPicker();
+        } else if (tweak == MiscTweak.CATALOG_MART_CLERK) {
+            applyCatalogClerk();
         }
+    }
+
+    // ---- Bonus Pokemon picker and catalog clerk (late tweaks) ----
+
+    private int qolShowListAddress = -1;
+
+    /** Applies the shared list-menu patch once and returns the Thumb address of Qol_ShowList. */
+    private int qolShowList() {
+        if (qolShowListAddress < 0) {
+            String patch = romEntry.codeTweaks.get("QolListMenuTweak");
+            applyQolPatch("QolListMenuTweak");
+            try {
+                for (String line : FileFunctions.getPatchText(patch + ".exports").split("\\R")) {
+                    if (line.startsWith("Qol_ShowList=")) {
+                        qolShowListAddress = Integer.decode(line.substring("Qol_ShowList=".length()).trim());
+                    }
+                }
+            } catch (IOException e) {
+                throw new RandomizerIOException(e);
+            }
+            if (qolShowListAddress < 0) {
+                throw new RandomizationException("Qol_ShowList is missing from " + patch + ".exports");
+            }
+        }
+        return qolShowListAddress;
+    }
+
+    /** Lines of patches/qol/gen3_script_data_<game>.txt (built by asm/qol/gen3/build_gen3.py) starting with kind. */
+    private List<String[]> qolScriptData(String kind) {
+        List<String[]> result = new ArrayList<>();
+        try {
+            for (String line : FileFunctions.getPatchText(romEntry.codeTweaks.get("QolScriptDataTweak") + ".txt").split("\\R")) {
+                int hash = line.indexOf('#');
+                String[] parts = (hash >= 0 ? line.substring(0, hash) : line).trim().split("\\s+");
+                if (parts[0].equals(kind)) {
+                    result.add(parts);
+                }
+            }
+        } catch (IOException e) {
+            throw new RandomizerIOException(e);
+        }
+        return result;
+    }
+
+    private byte[] qolText(String text) {
+        return translateString(text);
+    }
+
+    private int writeQolBlock(Gen3Script script) {
+        int offset = RomFunctions.freeSpaceFinder(rom, Gen3Constants.freeSpaceByte, script.size(), romEntry.getValue("FreeSpace"));
+        if (offset < romEntry.getValue("FreeSpace")) {
+            throw new RandomizationException("Not enough free space for the QoL scripts.");
+        }
+        byte[] data = script.build(offset);
+        System.arraycopy(data, 0, rom, offset, data.length);
+        return offset;
+    }
+
+    private void applyBonusPokemonPicker() {
+        int showList = qolShowList();
+        BonusPickerData data = new BonusPickerData(getPokemon(), getTrainers(), 3);
+        List<Gen3QolScripts.PickerType> types = new ArrayList<>();
+        for (Map.Entry<Type, List<Pokemon>> e : data.getSpeciesByType().entrySet()) {
+            List<Integer> species = new ArrayList<>();
+            for (Pokemon pk : e.getValue()) {
+                species.add(pokedexToInternal[pk.number]);
+            }
+            types.add(new Gen3QolScripts.PickerType(e.getKey().name(), species));
+        }
+        int[] levels = new int[Gen3QolScripts.PICK_COUNT];
+        for (int i = 0; i < levels.length; i++) {
+            levels[i] = data.getPickLevel(i);
+        }
+
+        // Check every hook point before changing anything.
+        Gen3QolScripts.PickExit[] exits = new Gen3QolScripts.PickExit[Gen3QolScripts.PICK_COUNT];
+        List<int[]> pointerSites = new ArrayList<>(); // {pick, rom offset of pointer}
+        List<int[]> spliceSites = new ArrayList<>();  // {pick, rom offset of command}
+        for (String[] hook : qolScriptData("pick")) {
+            int pick = Integer.parseInt(hook[1]);
+            if (hook[2].equals("splice")) {
+                int at = Integer.decode(hook[3]) - 0x8000000;
+                if ((rom[at] & 0xFF) != Integer.decode(hook[4])) {
+                    throw new RandomizationException(String.format(
+                            "Bonus picker: unexpected script at 0x%X (pick %d). Use an unmodified ROM.", at, pick));
+                }
+                exits[pick] = Gen3QolScripts.PickExit.replay(Arrays.copyOfRange(rom, at, at + 5));
+                spliceSites.add(new int[]{pick, at});
+            } else {
+                int start = Integer.decode(hook[3]) - 0x8000000;
+                int length = Integer.decode(hook[4]);
+                int target = Integer.decode(hook[5]) - 0x8000000;
+                int expected = Integer.parseInt(hook[6]);
+                List<Integer> found = new ArrayList<>();
+                for (int p = start; p + 4 <= start + length; p++) {
+                    if (readPointer(p) == target && (pick == 0 || isTrainerBattleScriptPointer(p))) {
+                        found.add(p);
+                    }
+                }
+                if (found.size() != expected) {
+                    throw new RandomizationException(String.format(
+                            "Bonus picker: expected %d script pointer(s) near 0x%X (pick %d), found %d. "
+                                    + "Use an unmodified ROM.", expected, start, pick, found.size()));
+                }
+                exits[pick] = Gen3QolScripts.PickExit.continueAt(target);
+                for (int p : found) {
+                    pointerSites.add(new int[]{pick, p});
+                }
+            }
+        }
+
+        Gen3Script script = Gen3QolScripts.buildPicker(types, romEntry.getValue("PokemonNames"),
+                romEntry.getValue("PokemonNameLength"), levels, exits, showList, this::qolText);
+        int base = writeQolBlock(script);
+        for (int[] site : pointerSites) {
+            writePointer(site[1], base + script.offsetOf(Gen3QolScripts.pickLabel(site[0])));
+        }
+        for (int[] site : spliceSites) {
+            rom[site[1]] = 0x04; // call
+            writePointer(site[1] + 1, base + script.offsetOf(Gen3QolScripts.pickLabel(site[0])));
+        }
+    }
+
+    /** True if the pointer at p is the "defeated" script of a trainerbattle command. */
+    private boolean isTrainerBattleScriptPointer(int p) {
+        // trainerbattle: 5C type trainer(2) localId(2) intro(4) lose(4) [notEnough(4)] script(4)
+        if (p >= 14 && (rom[p - 14] & 0xFF) == 0x5C) {
+            int type = rom[p - 13] & 0xFF;
+            if (type == 1 || type == 2) {
+                return true;
+            }
+        }
+        if (p >= 18 && (rom[p - 18] & 0xFF) == 0x5C) {
+            int type = rom[p - 17] & 0xFF;
+            return type == 6 || type == 8;
+        }
+        return false;
+    }
+
+    private static final int[] GEN3_STAT_AND_PP_ITEMS = {
+            Gen3Items.hpUp, Gen3Items.protein, Gen3Items.iron, Gen3Items.carbos, Gen3Items.calcium, Gen3Items.zinc,
+            Gen3Items.ppUp, Gen3Items.ppMax, Gen3Items.elixir, Gen3Items.maxElixir};
+
+    private void applyCatalogClerk() {
+        int showList = qolShowList();
+        applyQolPatch("CatalogPricesTweak");
+
+        int itemData = romEntry.getValue("ItemData");
+        int entrySize = romEntry.getValue("ItemEntrySize");
+        int itemCount = romEntry.getValue("ItemCount");
+        // struct Item: holdEffect at +18, pocket at +26
+        int itemsPocket = 1;
+        int berriesPocket = romEntry.romType == Gen3Constants.RomType_FRLG ? 5 : 4;
+        CatalogData catalog = new CatalogData(getAllowedItems(),
+                i -> i < itemCount && rom[itemData + i * entrySize + 26] == berriesPocket,
+                i -> i < itemCount && rom[itemData + i * entrySize + 26] == itemsPocket
+                        && rom[itemData + i * entrySize + 18] != 0,
+                GEN3_STAT_AND_PP_ITEMS);
+        List<Gen3QolScripts.CatalogSection> sections = new ArrayList<>();
+        for (CatalogData.Section sec : catalog.getSections()) {
+            sections.add(new Gen3QolScripts.CatalogSection(sec.label, sec.items));
+        }
+        Gen3Script script = Gen3QolScripts.buildCatalog(sections, showList, this::qolText);
+        int clerkScript = writeQolBlock(script) + script.offsetOf("clerk");
+
+        int mapHeaders = romEntry.getValue("MapHeaders");
+        int added = 0;
+        for (String[] mart : qolScriptData("mart")) {
+            int group = Integer.parseInt(mart[1]), num = Integer.parseInt(mart[2]);
+            int objectCount = Integer.parseInt(mart[3]), clerk = Integer.parseInt(mart[4]);
+            int x = Integer.parseInt(mart[5]), y = Integer.parseInt(mart[6]);
+            int header = readPointer(readPointer(mapHeaders + group * 4) + num * 4);
+            int events = readPointer(header + 4);
+            int objects = readPointer(events + 4);
+            if ((rom[events] & 0xFF) != objectCount || !objectAt(objects, clerk, x, y)) {
+                continue; // not the map this ROM was expected to have; leave it alone
+            }
+            int blocker = -1;
+            if (mart.length >= 11) {
+                blocker = Integer.parseInt(mart[7]);
+                if (!objectAt(objects, blocker, Integer.parseInt(mart[8]), Integer.parseInt(mart[9]))) {
+                    continue;
+                }
+            }
+            // Copy the object list with one extra entry: the catalog clerk, behind the counter above the clerk.
+            byte[] list = new byte[(objectCount + 1) * 24];
+            System.arraycopy(rom, objects, list, 0, objectCount * 24);
+            int n = objectCount * 24;
+            System.arraycopy(rom, objects + clerk * 24, list, n, 24);
+            list[n] = (byte) (objectCount + 1);                       // localId
+            writeShort(list, n + 6, y - 1);                            // y
+            writeLongTo(list, n + 16, clerkScript + 0x8000000);        // script
+            writeShort(list, n + 20, 0);                               // flagId: always shown
+            if (blocker >= 0) {
+                writeShort(list, blocker * 24 + 4, Integer.parseInt(mart[10]));
+            }
+            int newObjects = RomFunctions.freeSpaceFinder(rom, Gen3Constants.freeSpaceByte, list.length, romEntry.getValue("FreeSpace"));
+            if (newObjects < romEntry.getValue("FreeSpace")) {
+                throw new RandomizationException("Not enough free space for the catalog clerks.");
+            }
+            System.arraycopy(list, 0, rom, newObjects, list.length);
+            writePointer(events + 4, newObjects);
+            rom[events] = (byte) (objectCount + 1);
+            added++;
+        }
+        if (added == 0) {
+            throw new RandomizationException("Catalog clerk: no Poke Mart matched. Use an unmodified ROM.");
+        }
+    }
+
+    private boolean objectAt(int objects, int index, int x, int y) {
+        int o = objects + index * 24;
+        return readWord(o + 4) == x && readWord(o + 6) == y;
+    }
+
+    private static void writeShort(byte[] data, int offset, int value) {
+        data[offset] = (byte) value;
+        data[offset + 1] = (byte) (value >> 8);
+    }
+
+    private static void writeLongTo(byte[] data, int offset, int value) {
+        for (int i = 0; i < 4; i++) {
+            data[offset + i] = (byte) (value >>> (8 * i));
+        }
+    }
+
+    private void applyQolPatch(String iniKey) {
+        try {
+            QolPatch.applyGen3(rom, romEntry.codeTweaks.get(iniKey));
+        } catch (IOException e) {
+            throw new RandomizerIOException(e);
+        }
+    }
+
+    private void applyModernLearnsets() {
+        try {
+            setMovesLearnt(ModernLearnsets.load().apply(getMovesLearnt(), moves.length - 1));
+        } catch (IOException e) {
+            throw new RandomizerIOException(e);
+        }
+    }
+
+    private void applyPhysicalSpecialSplit() {
+        // Engine patch: damage calc and Counter/Mirror Coat read the category byte.
+        applyQolPatch("PhysicalSpecialSplitTweak");
+        for (int i = 1; i < moves.length; i++) {
+            moves[i].category = splitCategories[i];
+        }
+        physicalSpecialSplitApplied = true;
     }
 
     @Override

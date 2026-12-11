@@ -39,6 +39,10 @@ public class ItemList {
         }
     }
 
+    public int getHighestIndex() {
+        return items.length - 1;
+    }
+
     public boolean isTM(int index) {
         return index >= 0 && index < tms.length && tms[index];
     }

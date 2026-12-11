@@ -1,0 +1,135 @@
+# Gen 4 move -> Gen 3 replacement, used by the Modern Learnsets tweak.
+# Format: <gen4 id> <name> -> <gen3 id> <name>   or   <gen4 id> <name> -> none
+# Only the two numbers matter; names are for reading. A replacement the Pokemon
+# already learns is skipped, so it never learns a move twice.
+# To customise, put an edited copy of this file next to the randomizer jar.
+#
+# Hand-reviewed with Gen 3 move values (e.g. Knock Off and Leech Life are only
+# 20 power in Gen 3). Rules: same type and physical/special category where Gen 3
+# has one, similar power, never an HM move (HM moves learned by level can't be
+# forgotten), no legendary signature moves, no recharge/charge-turn/OHKO moves.
+# Moves with no reasonable Gen 3 match are dropped ("none").
+
+# --- Normal ---
+363 natural-gift -> none
+364 feint -> none
+367 acupressure -> none
+376 trump-card -> none
+378 wring-out -> none
+381 lucky-chant -> none
+382 me-first -> none
+383 copycat -> none
+387 last-resort -> 38 double-edge        # 130 power finisher (Eevee family)
+416 giga-impact -> none                  # recharge move; Gen 3 equivalent is TM Hyper Beam
+445 captivate -> none
+458 double-hit -> none
+
+# --- Fighting ---
+358 wake-up-slap -> 280 brick-break
+359 hammer-arm -> 238 cross-chop
+370 close-combat -> 276 superpower
+395 force-palm -> 280 brick-break
+396 aura-sphere -> none                  # no special Fighting move in Gen 3
+410 vacuum-wave -> none
+
+# --- Flying ---
+355 roost -> none
+365 pluck -> 17 wing-attack
+366 tailwind -> none
+403 air-slash -> 314 air-cutter
+413 brave-bird -> 65 drill-peck
+
+# --- Poison ---
+380 gastro-acid -> none
+390 toxic-spikes -> none
+398 poison-jab -> 305 poison-fang
+440 cross-poison -> 342 poison-tail
+441 gunk-shot -> 305 poison-fang
+
+# --- Ground ---
+414 earth-power -> 341 mud-shot
+426 mud-bomb -> 341 mud-shot
+
+# --- Rock ---
+397 rock-polish -> 97 agility            # same effect: sharply raises Speed
+408 power-gem -> 246 ancient-power
+444 stone-edge -> 157 rock-slide
+457 head-smash -> 157 rock-slide
+
+# --- Bug ---
+369 u-turn -> none
+404 x-scissor -> 41 twineedle            # strongest regular physical Bug move in Gen 3
+405 bug-buzz -> 324 signal-beam
+450 bug-bite -> 41 twineedle
+
+# --- Ghost ---
+421 shadow-claw -> 325 shadow-punch
+425 shadow-sneak -> 310 astonish
+466 ominous-wind -> 247 shadow-ball
+
+# --- Steel ---
+360 gyro-ball -> none
+368 metal-burst -> none
+418 bullet-punch -> 232 metal-claw
+429 mirror-shot -> none                  # no special Steel move in Gen 3
+430 flash-cannon -> none
+442 iron-head -> 231 iron-tail
+443 magnet-bomb -> none
+
+# --- Fire ---
+394 flare-blitz -> 299 blaze-kick
+424 fire-fang -> 172 flame-wheel
+436 lava-plume -> 53 flamethrower
+
+# --- Water ---
+362 brine -> 352 water-pulse
+392 aqua-ring -> none
+401 aqua-tail -> 152 crabhammer          # Waterfall is an HM in Gen 3
+453 aqua-jet -> 55 water-gun
+
+# --- Grass ---
+388 worry-seed -> none
+402 seed-bomb -> 75 razor-leaf
+412 energy-ball -> 202 giga-drain
+437 leaf-storm -> 80 petal-dance
+438 power-whip -> 348 leaf-blade
+452 wood-hammer -> 348 leaf-blade
+
+# --- Electric ---
+393 magnet-rise -> none
+422 thunder-fang -> 209 spark
+435 discharge -> 85 thunderbolt
+451 charge-beam -> 351 shock-wave
+
+# --- Psychic ---
+356 gravity -> none
+357 miracle-eye -> none
+361 healing-wish -> none
+375 psycho-shift -> none
+377 heal-block -> none
+379 power-trick -> none
+384 power-swap -> none
+385 guard-swap -> none
+427 psycho-cut -> 60 psybeam             # no physical Psychic move in Gen 3
+428 zen-headbutt -> 60 psybeam
+
+# --- Ice ---
+419 avalanche -> 8 ice-punch
+420 ice-shard -> 181 powder-snow         # keeps the early, low-power Ice STAB
+423 ice-fang -> 8 ice-punch
+
+# --- Dragon ---
+406 dragon-pulse -> 225 dragon-breath
+407 dragon-rush -> 337 dragon-claw
+
+# --- Dark ---
+371 payback -> 185 feint-attack
+372 assurance -> 44 bite
+373 embargo -> none
+374 fling -> none
+386 punishment -> 44 bite
+389 sucker-punch -> 185 feint-attack
+399 dark-pulse -> 242 crunch
+400 night-slash -> 242 crunch
+415 switcheroo -> none
+417 nasty-plot -> 347 calm-mind         # closest Gen 3 Sp. Atk setup move

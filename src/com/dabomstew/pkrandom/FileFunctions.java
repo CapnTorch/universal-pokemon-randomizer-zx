@@ -60,7 +60,8 @@ public class FileFunctions {
     }
 
     private static List<String> overrideFiles = Arrays.asList(SysConstants.customNamesFile,
-            SysConstants.tclassesFile, SysConstants.tnamesFile, SysConstants.nnamesFile);
+            SysConstants.tclassesFile, SysConstants.tnamesFile, SysConstants.nnamesFile,
+            "qol_gen3_move_substitutions.txt");
 
     public static boolean configExists(String filename) {
         if (overrideFiles.contains(filename)) {
@@ -273,6 +274,16 @@ public class FileFunctions {
         }
         in.close();
         return out.toByteArray();
+    }
+
+    /** Raw bytes of a bundled IPS patch, e.g. for checking where it writes before applying it. */
+    public static byte[] getPatchBytes(String patchName) throws IOException {
+        return getCodeTweakFile(patchName + ".ips");
+    }
+
+    /** A text resource next to the patches, e.g. "qol/gen3_script_data_em.txt" (UTF-8). */
+    public static String getPatchText(String fileName) throws IOException {
+        return new String(getCodeTweakFile(fileName), java.nio.charset.StandardCharsets.UTF_8);
     }
 
     public static void applyPatch(byte[] rom, String patchName) throws IOException {

@@ -42,3 +42,8 @@ util/log
 out/
 .idea/
 *.iml
+asm/qol/gen3/build/
+asm/qol/gen4/build/
+asm/qol/gen5/build/
+__pycache__/
+*.pyc

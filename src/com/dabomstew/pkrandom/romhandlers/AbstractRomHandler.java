@@ -7501,13 +7501,23 @@ public abstract class AbstractRomHandler implements RomHandler {
 
     @Override
     public void applyMiscTweaks(Settings settings) {
+        applySelectedTweaks(settings, false);
+    }
+
+    @Override
+    public void applyLateTweaks(Settings settings) {
+        applySelectedTweaks(settings, true);
+    }
+
+    private void applySelectedTweaks(Settings settings, boolean late) {
         int selectedMiscTweaks = settings.getCurrentMiscTweaks();
 
         int codeTweaksAvailable = miscTweaksAvailable();
         List<MiscTweak> tweaksToApply = new ArrayList<>();
 
         for (MiscTweak mt : MiscTweak.allTweaks) {
-            if ((codeTweaksAvailable & mt.getValue()) > 0 && (selectedMiscTweaks & mt.getValue()) > 0) {
+            if (mt.isLate() == late && (codeTweaksAvailable & mt.getValue()) > 0
+                    && (selectedMiscTweaks & mt.getValue()) > 0) {
                 tweaksToApply.add(mt);
             }
         }

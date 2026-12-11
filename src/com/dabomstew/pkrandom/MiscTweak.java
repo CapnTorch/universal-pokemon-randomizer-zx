@@ -62,15 +62,28 @@ public class MiscTweak implements Comparable<MiscTweak> {
     public static final MiscTweak FAST_DISTORTION_WORLD = new MiscTweak(1 << 20, "fastDistortionWorld", 0);
     public static final MiscTweak UPDATE_ROTOM_FORME_TYPING = new MiscTweak(1 << 21, "updateRotomFormeTyping", 0);
     public static final MiscTweak DISABLE_LOW_HP_MUSIC = new MiscTweak(1 << 22, "disableLowHpMusic", 0);
+    // Quality-of-life tweaks. "Late" tweaks run after trainers/shops are final (see Randomizer).
+    public static final MiscTweak HMS_FROM_BAG = new MiscTweak(1 << 23, "hmsFromBag", 0);
+    public static final MiscTweak EXPANDED_BAG_POCKETS = new MiscTweak(1 << 24, "expandedBagPockets", 0);
+    public static final MiscTweak BONUS_POKEMON_PICKER = new MiscTweak(1 << 25, "bonusPokemonPicker", 0, true);
+    public static final MiscTweak CATALOG_MART_CLERK = new MiscTweak(1 << 26, "catalogMartClerk", 0, true);
+    public static final MiscTweak PHYSICAL_SPECIAL_SPLIT = new MiscTweak(1 << 27, "physicalSpecialSplit", 0);
+    public static final MiscTweak MODERN_LEARNSETS = new MiscTweak(1 << 28, "modernLearnsets", 0);
     /* @formatter:on */
 
     private final int value;
     private final String tweakName;
     private final String tooltipText;
     private final int priority;
+    private final boolean late;
 
     private MiscTweak(int value, String tweakID, int priority) {
+        this(value, tweakID, priority, false);
+    }
+
+    private MiscTweak(int value, String tweakID, int priority, boolean late) {
         this.value = value;
+        this.late = late;
         this.tweakName = bundle.getString("CodeTweaks." + tweakID + ".name"); // this feels really dumb
         this.tooltipText = bundle.getString("CodeTweaks." + tweakID + ".toolTipText");
         this.priority = priority;
@@ -79,6 +92,14 @@ public class MiscTweak implements Comparable<MiscTweak> {
 
     public int getValue() {
         return value;
+    }
+
+    /**
+     * Late tweaks depend on final trainer/shop data, so they are applied by
+     * RomHandler.applyLateTweaks just before saving instead of with the others.
+     */
+    public boolean isLate() {
+        return late;
     }
 
     public String getTweakName() {

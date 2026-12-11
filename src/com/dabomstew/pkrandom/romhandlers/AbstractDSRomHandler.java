@@ -45,6 +45,8 @@ public abstract class AbstractDSRomHandler extends AbstractRomHandler {
     private NDSRom baseRom;
     private String loadedFN;
     private boolean arm9Extended = false;
+    // QoL: bytes added to the ARM9's ITCM image so far (see growARM9Extension).
+    private int arm9ExtensionSize = 0;
 
     public AbstractDSRomHandler(Random random, PrintStream logStream) {
         super(random, logStream);
@@ -356,6 +358,45 @@ public abstract class AbstractDSRomHandler extends AbstractRomHandler {
 
         if (arm9Extended) return arm9;  // Don't try to extend the ARM9 more than once
 
+        byte[] newARM9 = shiftITCMEnd(arm9, extendBy, prefix, arm9Offset);
+        arm9Extended = true;
+        return newARM9;
+    }
+
+    /**
+     * QoL: makes the ITCM extension at least minSize bytes, whether or not extendARM9
+     * already ran (it only ever extends once, by the ini's Arm9ExtensionSize). Bytes this
+     * adds are zero. The layout is the same either way: upstream tweaks write at the
+     * start of the extension, QoL patches further in (see QolPatch.applyGen4).
+     */
+    protected byte[] growARM9Extension(byte[] arm9, int minSize, String prefix, int arm9Offset) {
+        if (arm9ExtensionSize >= minSize) {
+            return arm9;
+        }
+        int start = getARM9ExtensionStart(arm9, prefix, arm9Offset) + arm9ExtensionSize;
+        int add = minSize - arm9ExtensionSize;
+        byte[] newARM9 = shiftITCMEnd(arm9, add, prefix, arm9Offset);
+        Arrays.fill(newARM9, start, start + add, (byte) 0);
+        arm9Extended = true;
+        return newARM9;
+    }
+
+    /** QoL: current size of the ITCM extension in bytes. */
+    protected int getARM9ExtensionSize() {
+        return arm9ExtensionSize;
+    }
+
+    /** QoL: ARM9 file offset where the ITCM extension starts (right after the original ITCM image). */
+    protected int getARM9ExtensionStart(byte[] arm9, String prefix, int arm9Offset) {
+        int pointers = find(arm9, prefix) + prefix.length() / 2;
+        int destPointers = FileFunctions.readFullInt(arm9, pointers) - arm9Offset;
+        int itcmSrc = FileFunctions.readFullInt(arm9, pointers + 8) - arm9Offset;
+        int itcmSize = FileFunctions.readFullInt(arm9, destPointers + 4);
+        return itcmSrc + itcmSize - arm9ExtensionSize;
+    }
+
+    /** The body of the original extendARM9, so growARM9Extension can extend a second time. */
+    private byte[] shiftITCMEnd(byte[] arm9, int extendBy, String prefix, int arm9Offset) {
         int tcmCopyingPointersOffset = find(arm9, prefix);
         tcmCopyingPointersOffset += prefix.length() / 2; // because it was a prefix
 
@@ -383,7 +424,7 @@ public abstract class AbstractDSRomHandler extends AbstractRomHandler {
         System.arraycopy(newARM9, oldDTCMOffset, newARM9, oldDTCMOffset + extendBy,
                 arm9.length - oldDTCMOffset);
 
-        arm9Extended = true;
+        arm9ExtensionSize += extendBy;
 
         return newARM9;
     }
